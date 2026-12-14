@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PN 接面求解 PN Junction Solver</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#0b1020;color:#e8ecf8}
+header{padding:20px 16px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:1.55rem}h1 span{color:#7dd3fc;font-size:1rem}
+.sub{color:#aab4d4;line-height:1.6}.wrap{max-width:1100px;margin:auto;padding:12px 16px 32px}
+.card{background:#151b33;border:1px solid #2a3358;border-radius:14px;padding:16px;margin:12px 0}
+.grid{display:grid;grid-template-columns:1fr;gap:12px}@media(min-width:760px){.grid{grid-template-columns:340px 1fr}.charts{grid-template-columns:1fr 1fr}}
+label{display:block;margin:12px 0 4px;color:#c6cdea;font-size:.92rem}input[type=range]{width:100%;accent-color:#38bdf8}
+.val{color:#7dd3fc;font-variant-numeric:tabular-nums}button{background:#1d4ed8;color:#fff;border:0;border-radius:9px;padding:9px 13px;margin:4px 4px 4px 0;cursor:pointer}
+button.alt{background:#26315c}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.stat{background:#0e1430;border:1px solid #28335f;border-radius:10px;padding:10px}.stat b{display:block;color:#7dd3fc;font-size:1.05rem;word-break:break-all}
+.stat small{color:#93a0c4}canvas{width:100%;height:250px;display:block;background:#0a0f22;border-radius:10px}
+table{width:100%;border-collapse:collapse;font-size:.9rem}td,th{padding:6px;border-bottom:1px solid #28335f;text-align:left}
+.note{color:#fbbf24;line-height:1.65}.small{color:#93a0c4;font-size:.88rem;line-height:1.6}footer{color:#93a0c4;line-height:1.7}
+</style>
+</head>
+<body>
+<header>
+<h1>PN 接面求解 <span>PN Junction Solver</span></h1>
+<p class="sub">一維 Poisson 方程以 Newton 迭代求解（Boltzmann 載子統計、準 Fermi 能階分裂），繪出能帶圖、載子濃度與電場；二極體 I–V 採擴散電流（Shockley）模型並含串聯電阻的隱式求解。</p>
+</header>
+<div class="wrap">
+<div class="grid">
+<section class="card" aria-label="參數">
+<h2>參數</h2>
+<div>
+<button data-preset="sym">對稱 10¹⁶</button><button class="alt" data-preset="onesided">單邊 P⁺N</button><button class="alt" data-preset="forward">順向 0.6 V</button><button class="alt" data-preset="reverse">逆向 −2 V</button>
+</div>
+<label>P 區受體濃度 N<sub>A</sub>：<span class="val" id="naVal"></span><input id="na" type="range" min="14" max="19" step="0.1" value="16"></label>
+<label>N 區施體濃度 N<sub>D</sub>：<span class="val" id="ndVal"></span><input id="nd" type="range" min="14" max="19" step="0.1" value="16"></label>
+<label>溫度 T：<span class="val" id="tVal"></span><input id="temp" type="range" min="250" max="400" step="5" value="300"></label>
+<label>外加偏壓 V（P 相對 N）：<span class="val" id="vVal"></span><input id="bias" type="range" min="-2" max="0.9" step="0.05" value="0"></label>
+<label>少數載子壽命 τ：<span class="val" id="tauVal"></span><input id="tau" type="range" min="-8" max="-5" step="0.25" value="-6"></label>
+<label>串聯電阻 R<sub>s</sub>：<span class="val" id="rsVal"></span><input id="rs" type="range" min="0" max="100" step="1" value="5"></label>
+<p class="small">接面面積固定 10⁻⁴ cm²（100×100 µm）。遷移率以摻雜相依經驗式估計（標示為近似），D = µV<sub>T</sub>，L = √(Dτ)。</p>
+<p class="note">⚠ 誠實標示：突變接面、Boltzmann（非簡併）統計、完全游離、1D；高摻雜（≳10¹⁸ cm⁻³）與強順向注入時模型誤差增大。I–V 未含空乏區復合（ideality≈1）、崩潰與高注入效應。</p>
+</section>
+<section>
+<div class="card"><h2>求解結果</h2><div class="stats" id="stats"></div>
+<p class="small" id="solverInfo"></p></div>
+<div class="grid charts">
+<div class="card"><h3>能帶圖 E<sub>c</sub> / E<sub>v</sub> / E<sub>F</sub> (eV)</h3><canvas id="band" width="640" height="360"></canvas></div>
+<div class="card"><h3>載子濃度 n, p (cm⁻³, log)</h3><canvas id="carrier" width="640" height="360"></canvas></div>
+<div class="card"><h3>電場 E (kV/cm) 與電位 ψ (V)</h3><canvas id="field" width="640" height="360"></canvas></div>
+<div class="card"><h3>二極體 I–V（log |I|，紅點為目前偏壓）</h3><canvas id="iv" width="640" height="360"></canvas></div>
+</div>
+<div class="card"><h3>解析（空乏近似）對照數值解</h3><div id="compare"></div></div>
+</section>
+</div>
+<footer class="card">
+<p><strong>免責聲明：</strong>本網站為非營利教育用途，模擬結果僅供教學與概念理解，不構成半導體設計、製程或產品規格依據；實際元件行為須以 TCAD 與量測為準。</p>
+<p>模型：矽 ε<sub>r</sub>=11.7、E<sub>g</sub>=1.12 eV、n<sub>i</sub>(300 K)=1.0×10¹⁰ cm⁻³，n<sub>i</sub>(T) 以 T<sup>3/2</sup> 與活化能近似縮放。</p>
+</footer>
+</div>
+<script>
+'use strict';
+const Q=1.602176634e-19,KB=1.380649e-23,EPS0=8.8541878128e-14; /* F/cm */
+const EPS=11.7*EPS0,EG=1.12,AREA=1e-4;
+function niAt(T){return 1e10*Math.pow(T/300,1.5)*Math.exp(-EG*Q/(2*KB)*(1/T-1/300));}
+function mobility(N,type){ /* Caughey-Thomas-ish empirical, cm2/Vs, labelled approx */
+  const muMax=type==='n'?1400:470,muMin=type==='n'?65:45,Nref=type==='n'?8.5e16:6.3e16;
+  return muMin+(muMax-muMin)/(1+Math.pow(N/Nref,0.72));
+}
+function analytic(o){
+  const Na=o.Na,Nd=o.Nd,T=o.T||300,V=o.V||0,ni=niAt(T),Vt=KB*T/Q;
+  const Vbi=Vt*Math.log(Na*Nd/(ni*ni));
+  const barrier=Math.max(Vbi-V,0.001);
+  const W=Math.sqrt(2*EPS/Q*(1/Na+1/Nd)*barrier); /* cm */
+  const xp=W*Nd/(Na+Nd),xn=W*Na/(Na+Nd);
+  const Emax=Q*Na*xp/EPS; /* V/cm */
+  const tau=o.tau||1e-6;
+  const Dn=mobility(Na,'n')*Vt,Dp=mobility(Nd,'p')*Vt;
+  const Ln=Math.sqrt(Dn*tau),Lp=Math.sqrt(Dp*tau);
+  const Is=Q*AREA*ni*ni*(Dp/(Lp*Nd)+Dn/(Ln*Na));
+  return {Na,Nd,T,V,ni,Vt,Vbi,W,xp,xn,Emax,Dn,Dp,Ln,Lp,Is,tau};
+}
+function diodeCurrent(o,V){
+  const a=analytic(Object.assign({},o,{V:0})),Rs=o.Rs||0;
+  if(V===0)return 0;
+  /* Newton on I = Is(exp((V-I Rs)/Vt)-1); solve in u=V-I Rs for stability */
+  let u=V;
+  for(let k=0;k<80;k++){
+    const e=Math.exp(Math.max(-100,Math.min(100,u/a.Vt)));
+    const I=a.Is*(e-1),f=u+Rs*I-V,df=1+Rs*a.Is*e/a.Vt;
+    const du=f/df;u-=Math.max(-0.25,Math.min(0.25,du));
+    if(Math.abs(du)<1e-13)break;
+  }
+  return a.Is*(Math.exp(Math.max(-100,Math.min(100,u/a.Vt)))-1);
+}
+function sweepIV(o,vMin,vMax,n){
+  const out=[];for(let i=0;i<n;i++){const V=vMin+(vMax-vMin)*i/(n-1);out.push({V,I:diodeCurrent(o,V)});}return out;
+}
+/* Thomas algorithm for tridiagonal a[i]x[i-1]+b[i]x[i]+c[i]x[i+1]=d[i] */
+function thomas(a,b,c,d){
+  const n=d.length,cp=new Float64Array(n),dp=new Float64Array(n),x=new Float64Array(n);
+  cp[0]=c[0]/b[0];dp[0]=d[0]/b[0];
+  for(let i=1;i<n;i++){const m=b[i]-a[i]*cp[i-1];cp[i]=i<n-1?c[i]/m:0;dp[i]=(d[i]-a[i]*dp[i-1])/m;}
+  x[n-1]=dp[n-1];for(let i=n-2;i>=0;i--)x[i]=dp[i]-cp[i]*x[i+1];
+  return x;
+}
+function solvePN(o){
+  const Na=o.Na,Nd=o.Nd,T=o.T||300,V=o.V||0,N=o.N||201;
+  const a0=analytic(o),ni=a0.ni,Vt=a0.Vt;
+  const half=Math.min(5e-3,Math.max(1.2e-4,3*a0.W)); /* cm, adaptive domain */
+  const dx=2*half/(N-1),x=new Float64Array(N),dop=new Float64Array(N);
+  for(let i=0;i<N;i++){x[i]=-half+i*dx;
+    /* abrupt junction smoothed over ~2 grid cells to aid Newton */
+    const s=1/(1+Math.exp(-x[i]/(0.7*dx)));dop[i]=Nd*s-Na*(1-s);}
+  /* bias continuation: ramp 0 -> V */
+  const steps=Math.max(1,Math.ceil(Math.abs(V)/0.15));
+  let psi=new Float64Array(N),totalIter=0,residual=Infinity;
+  for(let sIdx=0;sIdx<=steps;sIdx++){
+    const Vs=V*sIdx/steps,phiP=Vs,phiN=0;
+    const psiL=phiP-Vt*Math.log(Na/ni),psiR=Vt*Math.log(Nd/ni);
+    if(sIdx===0)for(let i=0;i<N;i++)psi[i]=psiL+(psiR-psiL)/(1+Math.exp(-x[i]/(a0.W/4||dx)));
+    psi[0]=psiL;psi[N-1]=psiR;
+    for(let iter=0;iter<60;iter++){
+      totalIter++;
+      const lo=new Float64Array(N),di=new Float64Array(N),up=new Float64Array(N),rhs=new Float64Array(N);
+      let maxF=0;
+      for(let i=1;i<N-1;i++){
+        const n=ni*Math.exp(Math.max(-60,Math.min(60,(psi[i]-phiN)/Vt)));
+        const p=ni*Math.exp(Math.max(-60,Math.min(60,(phiP-psi[i])/Vt)));
+        const F=EPS*(psi[i-1]-2*psi[i]+psi[i+1])/(dx*dx)+Q*(p-n+dop[i]);
+        lo[i]=EPS/(dx*dx);up[i]=EPS/(dx*dx);
+        di[i]=-2*EPS/(dx*dx)-Q*(p+n)/Vt;rhs[i]=-F;
+        maxF=Math.max(maxF,Math.abs(F));
+      }
+      di[0]=1;di[N-1]=1;rhs[0]=0;rhs[N-1]=0;
+      const delta=thomas(lo,di,up,rhs);
+      let maxD=0;
+      for(let i=1;i<N-1;i++){const dlt=Math.max(-0.2,Math.min(0.2,delta[i]));psi[i]+=dlt;maxD=Math.max(maxD,Math.abs(dlt));}
+      residual=maxF;
+      if(maxD<1e-11)break;
+    }
+    if(sIdx===steps){
+      var phiPf=phiP,phiNf=phiN,psiLf=psiL,psiRf=psiR;
+    }
+  }
+  const n=new Float64Array(N),p=new Float64Array(N),E=new Float64Array(N),rho=new Float64Array(N);
+  const Ec=new Float64Array(N),Ev=new Float64Array(N);
+  for(let i=0;i<N;i++){
+    n[i]=ni*Math.exp(Math.max(-60,Math.min(60,(psi[i]-phiNf)/Vt)));
+    p[i]=ni*Math.exp(Math.max(-60,Math.min(60,(phiPf-psi[i])/Vt)));
+    rho[i]=Q*(p[i]-n[i]+dop[i]);
+    Ec[i]=-psi[i]+EG/2;Ev[i]=Ec[i]-EG;
+    const i0=Math.max(0,i-1),i1=Math.min(N-1,i+1);
+    E[i]=-(psi[i1]-psi[i0])/((i1-i0)*dx);
+  }
+  let qTot=0;for(let i=0;i<N;i++)qTot+=rho[i]*dx;
+  let eMax=0;for(let i=0;i<N;i++)eMax=Math.max(eMax,Math.abs(E[i]));
+  return {x,psi,n,p,E,rho,Ec,Ev,dop,dx,half,N,analytic:a0,residual,iterations:totalIter,
+    psiL:psiLf,psiR:psiRf,phiP:phiPf,phiN:phiNf,chargePerArea:qTot,eMaxNumeric:eMax,
+    I:diodeCurrent(o,V)};
+}
+const state={params:null,result:null};
+const $=id=>document.getElementById(id);
+function fmtSci(v){if(!isFinite(v))return '—';if(v===0)return '0';const e=Math.floor(Math.log10(Math.abs(v)));const m=v/Math.pow(10,e);
+  return (Math.abs(e)<3?v.toPrecision(3):m.toFixed(2)+'×10'+String(e).replace(/-/g,'⁻').replace(/[0-9]/g,c=>'⁰¹²³⁴⁵⁶⁷⁸⁹'[+c]));}
+function ctxOf(id){try{const c=$(id);return c&&c.getContext?c.getContext('2d'):null;}catch(e){return null;}}
+function plot(id,series,opts){
+  const g=ctxOf(id);if(!g)return;const c=g.canvas,W=c.width,H=c.height;
+  g.clearRect(0,0,W,H);g.fillStyle='#0a0f22';g.fillRect(0,0,W,H);
+  const pad={l:56,r:14,t:16,b:34};
+  let x0=opts.xMin,x1=opts.xMax,y0=opts.yMin,y1=opts.yMax;
+  g.strokeStyle='#33406e';g.fillStyle='#93a0c4';g.font='11px system-ui';g.lineWidth=1;
+  for(let i=0;i<=4;i++){const y=pad.t+(H-pad.t-pad.b)*i/4,val=y1-(y1-y0)*i/4;
+    g.beginPath();g.moveTo(pad.l,y);g.lineTo(W-pad.r,y);g.stroke();
+    g.fillText(opts.yFmt?opts.yFmt(val):val.toFixed(2),4,y+4);}
+  g.fillText(opts.xLabel||'',W/2-30,H-8);
+  g.fillText(opts.xFmt?opts.xFmt(x0):x0.toFixed(2),pad.l-10,H-20);
+  g.fillText(opts.xFmt?opts.xFmt(x1):x1.toFixed(2),W-pad.r-34,H-20);
+  if(opts.zeroY&&y0<0&&y1>0){const y=pad.t+(H-pad.t-pad.b)*(y1/(y1-y0));
+    g.strokeStyle='#55628f';g.beginPath();g.moveTo(pad.l,y);g.lineTo(W-pad.r,y);g.stroke();}
+  series.forEach(s=>{
+    g.strokeStyle=s.color;g.lineWidth=2;g.beginPath();let started=false;
+    for(let i=0;i<s.x.length;i++){let yv=s.y[i];if(opts.logY)yv=Math.log10(Math.max(Math.abs(yv),1e-300));
+      if(!isFinite(yv))continue;yv=Math.max(y0,Math.min(y1,yv));
+      const px=pad.l+(W-pad.l-pad.r)*(s.x[i]-x0)/(x1-x0);
+      const py=pad.t+(H-pad.t-pad.b)*(y1-yv)/(y1-y0);
+      if(!started){g.moveTo(px,py);started=true;}else g.lineTo(px,py);}
+    g.stroke();
+    if(s.label){g.fillStyle=s.color;g.fillText(s.label,pad.l+8+(s.labelX||0),pad.t+12+(s.labelY||0));}
+  });
+  if(opts.marker){const px=pad.l+(W-pad.l-pad.r)*(opts.marker.x-x0)/(x1-x0);
+    let yv=opts.logY?Math.log10(Math.max(Math.abs(opts.marker.y),1e-300)):opts.marker.y;
+    yv=Math.max(y0,Math.min(y1,yv));
+    const py=pad.t+(H-pad.t-pad.b)*(y1-yv)/(y1-y0);
+    g.fillStyle='#f87171';g.beginPath();g.arc(px,py,5,0,7);g.fill();}
+}
+function readParams(){
+  return {Na:Math.pow(10,parseFloat($('na').value)),Nd:Math.pow(10,parseFloat($('nd').value)),
+    T:parseFloat($('temp').value),V:parseFloat($('bias').value),
+    tau:Math.pow(10,parseFloat($('tau').value)),Rs:parseFloat($('rs').value)};
+}
+function update(){
+  const o=readParams();state.params=o;
+  $('naVal').textContent=fmtSci(o.Na)+' cm⁻³';$('ndVal').textContent=fmtSci(o.Nd)+' cm⁻³';
+  $('tVal').textContent=o.T+' K';$('vVal').textContent=o.V.toFixed(2)+' V';
+  $('tauVal').textContent=fmtSci(o.tau)+' s';$('rsVal').textContent=o.Rs+' Ω';
+  const r=solvePN(o);state.result=r;const a=r.analytic;
+  const cards=[['內建電位 Vbi',a.Vbi.toFixed(3)+' V'],['空乏寬度 W',(a.W*1e4).toFixed(3)+' µm'],
+    ['xp / xn',(a.xp*1e4).toFixed(3)+' / '+(a.xn*1e4).toFixed(3)+' µm'],
+    ['最大電場 |Emax|',(a.Emax/1e3).toFixed(1)+' kV/cm'],
+    ['飽和電流 Is',fmtSci(a.Is)+' A'],['目前電流 I',fmtSci(r.I)+' A'],
+    ['ni(T)',fmtSci(a.ni)+' cm⁻³'],['熱電壓 Vt',(a.Vt*1000).toFixed(2)+' mV']];
+  $('stats').innerHTML=cards.map(c=>'<div class="stat"><small>'+c[0]+'</small><b>'+c[1]+'</b></div>').join('');
+  $('solverInfo').textContent='Newton 迭代 '+r.iterations+' 次（含偏壓延續法），網格 '+r.N+' 點，定義域 ±'+(r.half*1e4).toFixed(2)+
+    ' µm，Poisson 殘差 |F|max = '+fmtSci(r.residual)+' C/cm³，總電荷/面積 = '+fmtSci(r.chargePerArea)+' C/cm²（應≈0）。';
+  $('compare').innerHTML='<table><tr><th>量</th><th>空乏近似</th><th>數值解</th></tr>'+
+    '<tr><td>電位落差 ψR−ψL</td><td>'+(a.Vbi-o.V).toFixed(4)+' V (Vbi−V)</td><td>'+(r.psiR-r.psiL).toFixed(4)+' V</td></tr>'+
+    '<tr><td>|Emax|</td><td>'+(a.Emax/1e3).toFixed(2)+' kV/cm</td><td>'+(r.eMaxNumeric/1e3).toFixed(2)+' kV/cm</td></tr>'+
+    '<tr><td>p(左端) / n(右端)</td><td>'+fmtSci(o.Na)+' / '+fmtSci(o.Nd)+'</td><td>'+fmtSci(r.p[0])+' / '+fmtSci(r.n[r.N-1])+' cm⁻³</td></tr></table>';
+  const xu=Array.from(r.x,v=>v*1e4);
+  const ecMin=Math.min.apply(null,Array.from(r.Ev))-0.15,ecMax=Math.max.apply(null,Array.from(r.Ec))+0.15;
+  const efn=new Float64Array(r.N).fill(-r.phiN),efp=new Float64Array(r.N).fill(-r.phiP);
+  plot('band',[{x:xu,y:r.Ec,color:'#38bdf8',label:'Ec'},{x:xu,y:r.Ev,color:'#f472b6',label:'Ev',labelY:14},
+    {x:xu,y:efn,color:'#a3e635',label:'EFn',labelX:34},{x:xu,y:efp,color:'#fbbf24',label:'EFp',labelX:34,labelY:14}],
+    {xMin:xu[0],xMax:xu[xu.length-1],yMin:ecMin,yMax:ecMax,xLabel:'x (µm)',xFmt:v=>v.toFixed(1)});
+  plot('carrier',[{x:xu,y:r.n,color:'#38bdf8',label:'n'},{x:xu,y:r.p,color:'#f472b6',label:'p',labelX:20}],
+    {xMin:xu[0],xMax:xu[xu.length-1],yMin:0,yMax:20,logY:true,xLabel:'x (µm)',xFmt:v=>v.toFixed(1),yFmt:v=>'1e'+v.toFixed(0)});
+  const eKv=Array.from(r.E,v=>v/1e3),eMaxKv=Math.max(1,r.eMaxNumeric/1e3*1.15);
+  plot('field',[{x:xu,y:eKv,color:'#fbbf24',label:'E'},{x:xu,y:Array.from(r.psi,v=>v*eMaxKv),color:'#a78bfa',label:'ψ(縮放)',labelX:20}],
+    {xMin:xu[0],xMax:xu[xu.length-1],yMin:-eMaxKv,yMax:eMaxKv,zeroY:true,xLabel:'x (µm)',xFmt:v=>v.toFixed(1)});
+  const iv=sweepIV(o,-1,1,81);
+  plot('iv',[{x:iv.map(d=>d.V),y:iv.map(d=>d.I),color:'#38bdf8',label:'|I|'}],
+    {xMin:-1,xMax:1,yMin:-16,yMax:0,logY:true,xLabel:'V (V)',yFmt:v=>'1e'+v.toFixed(0),
+     marker:{x:Math.max(-1,Math.min(1,o.V)),y:r.I}});
+  return r;
+}
+['na','nd','temp','bias','tau','rs'].forEach(id=>$(id).addEventListener('input',update));
+document.querySelectorAll('[data-preset]').forEach(b=>b.addEventListener('click',()=>{
+  const p=b.getAttribute('data-preset');
+  if(p==='sym'){$('na').value=16;$('nd').value=16;$('bias').value=0;}
+  if(p==='onesided'){$('na').value=18;$('nd').value=15;$('bias').value=0;}
+  if(p==='forward'){$('bias').value=0.6;}
+  if(p==='reverse'){$('bias').value=-2;}
+  update();
+}));
+update();
+window.__app={solvePN,analytic,diodeCurrent,sweepIV,niAt,mobility,thomas,state,update,
+  constants:{Q,KB,EPS,EG,AREA}};
+</script>
+</body>
+</html>
